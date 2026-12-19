@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Sync download-only ROMs from retro-library into a local RetroArch content folder."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+
+def parse_size(s: str) -> int:
+    s = s.strip().upper()
+    mult = 1
+    if s.endswith("K"):
+        mult = 1024
+        s = s[:-1]
+    elif s.endswith("M"):
+        mult = 1024 * 1024
+        s = s[:-1]
+    elif s.endswith("G"):
+        mult = 1024 * 1024 * 1024
+        s = s[:-1]
+    return int(float(s) * mult)
+
+
+def http_request(url: str, method: str = "GET", headers: dict | None = None) -> tuple[int, dict, bytes]:
+    req = urllib.request.Request(url, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as e:
+        body = e.read()
+        return e.code, dict(e.headers), body
+
+
+def list_roms(server: str, limit: int = 500) -> list[dict]:
+    roms: list[dict] = []
+    offset = 0
+    while True:
+        q = urllib.parse.urlencode({"limit": str(limit), "offset": str(offset)})
+        url = f"{server.rstrip('/')}/roms?{q}"
+        status, _, body = http_request(url)
+        if status != 200:
+            raise RuntimeError(f"list failed {status}: {body[:200]!r}")
+        data = json.loads(body.decode())
+        batch = data.get("roms") or []
+        roms.extend(batch)
+        total = int(data.get("total") or len(roms))
+        offset += len(batch)
+        if offset >= total or not batch:
+            break
+    return roms
+
+
+def should_sync(rom: dict, args: argparse.Namespace) -> bool:
+    if args.id and rom.get("id") != args.id:
+        return False
+    if args.platform:
+        allowed = {p.strip().upper() for p in args.platform.split(",") if p.strip()}
+        if rom.get("platform", "").upper() not in allowed:
+            return False
+    size = int(rom.get("size") or 0)
+    if args.min_size and size < args.min_size:
+        return False
+    delivery = rom.get("delivery")
+    if not args.all and delivery != "download":
+        return False
+    return True
+
+
+def local_path(dest: Path, rom: dict) -> Path:
+    platform = rom.get("platform") or "UNKNOWN"
+    return dest / platform / rom.get("filename", "rom.bin")
+
+
+def file_matches(local: Path, expected_size: int, etag: str | None) -> bool:
+    if not local.is_file():
+        return False
+    if local.stat().st_size != expected_size:
+        return False
+    return True
+
+
+def download_rom(server: str, rom: dict, dest: Path, dry_run: bool) -> None:
+    out = local_path(dest, rom)
+    size = int(rom.get("size") or 0)
+    file_url = f"{server.rstrip('/')}/roms/{rom['id']}/file"
+
+    status, headers, _ = http_request(file_url, method="HEAD")
+    if status != 200:
+        raise RuntimeError(f"HEAD {file_url} -> {status}")
+    etag = headers.get("ETag") or headers.get("etag")
+    cl = headers.get("Content-Length") or headers.get("content-length")
+    remote_size = int(cl) if cl else size
+
+    if file_matches(out, remote_size, etag):
+        print(f"skip (exists): {out}")
+        return
+
+    if dry_run:
+        print(f"would download: {rom.get('filename')} -> {out}")
+        return
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    start = out.stat().st_size if out.exists() else 0
+    if start > remote_size:
+        start = 0
+        out.unlink(missing_ok=True)
+
+    print(f"download: {rom.get('filename')} ({remote_size} bytes) -> {out}")
+    mode = "ab" if start > 0 else "wb"
+    headers = {}
+    if start > 0:
+        headers["Range"] = f"bytes={start}-"
+
+    req = urllib.request.Request(file_url, headers=headers)
+    with urllib.request.urlopen(req, timeout=600) as resp, open(out, mode) as f:
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+
+    if out.stat().st_size != remote_size:
+        raise RuntimeError(f"incomplete download: {out} ({out.stat().st_size}/{remote_size})")
+    print(f"done: {out}")
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description="Sync large ROMs for RetroArch")
+    p.add_argument("--server", default=os.environ.get("RETRO_LIBRARY_URL", "http://127.0.0.1:8790/api/retro"))
+    p.add_argument("--dest", default=os.path.expanduser("~/RetroArch/ROMs"))
+    p.add_argument("--platform", help="Comma-separated platforms, e.g. PS2,PS1")
+    p.add_argument("--id", help="Sync a single ROM id")
+    p.add_argument("--min-size", type=parse_size, help="Minimum file size, e.g. 32M")
+    p.add_argument("--all", action="store_true", help="Sync all ROMs, not just delivery=download")
+    p.add_argument("--dry-run", action="store_true")
+    args = p.parse_args()
+
+    dest = Path(args.dest).expanduser()
+    try:
+        roms = list_roms(args.server)
+    except Exception as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+
+    targets = [r for r in roms if should_sync(r, args)]
+    if not targets:
+        print("No ROMs matched filters.")
+        return 0
+
+    print(f"Syncing {len(targets)} ROM(s) to {dest}")
+    errors = 0
+    for rom in targets:
+        try:
+            download_rom(args.server, rom, dest, args.dry_run)
+        except Exception as e:
+            errors += 1
+            print(f"error {rom.get('filename')}: {e}", file=sys.stderr)
+
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Launch the Home Cinema Flutter desktop bundle from an install directory.
+set -euo pipefail
+
+INSTALL="$(cd "$(dirname "$0")/../.." && pwd)"
+BIN="$INSTALL/desktop/bundle/homecinema_desktop"
+
+if [[ ! -x "$BIN" ]]; then
+  echo "Desktop binary not found: $BIN" >&2
+  exit 1
+fi
+
+if [[ -f "$INSTALL/.env" ]]; then
+  set +u
+  set -a
+  # shellcheck disable=SC1091
+  source "$INSTALL/.env"
+  set +a
+  set -u
+fi
+
+# Match scripts/run-flutter-desktop.sh: password-only-in-file for SSH/SMB.
+_pwfile="${LIBRARY_SSH_PASSWORD_FILE:-${SSH_LIBRARY_PASSWORD_FILE:-${SMB_PASSWORD_FILE:-}}}"
+if [[ -z "${LIBRARY_SSH_PASSWORD:-}${SSH_LIBRARY_PASSWORD:-}${SMB_PASSWORD:-}" && -n "$_pwfile" ]]; then
+  [[ "$_pwfile" == /* ]] || _pwfile="$INSTALL/$_pwfile"
+  if [[ -f "$_pwfile" ]]; then
+    _pw="$(tr -d '\r\n' <"$_pwfile")"
+    export LIBRARY_SSH_PASSWORD="${LIBRARY_SSH_PASSWORD:-$_pw}"
+    export SSH_LIBRARY_PASSWORD="${SSH_LIBRARY_PASSWORD:-$_pw}"
+    export SMB_PASSWORD="${SMB_PASSWORD:-$_pw}"
+  fi
+fi
+
+_vlc_user="${LIBRARY_SSH_USER:-${SSH_LIBRARY_USER:-${SMB_USERNAME:-}}}"
+_vlc_pass="${LIBRARY_SSH_PASSWORD:-${SSH_LIBRARY_PASSWORD:-${SMB_PASSWORD:-}}}"
+if [[ -z "${HOMECINEMA_VLC_SMB_USER:-}" ]]; then
+  export HOMECINEMA_VLC_SMB_USER="$_vlc_user"
+fi
+if [[ -z "${HOMECINEMA_VLC_SMB_PASSWORD:-}" ]]; then
+  export HOMECINEMA_VLC_SMB_PASSWORD="$_vlc_pass"
+fi
+if [[ -z "${HOMECINEMA_VLC_SMB_DOMAIN:-}" && -n "${SMB_DOMAIN+x}" ]]; then
+  export HOMECINEMA_VLC_SMB_DOMAIN="$SMB_DOMAIN"
+fi
+
+# Match scripts/run-flutter-desktop.sh: API URL defaults + explicit export so the
+# packaged binary sees runtime config (dart-define is only a compile-time fallback).
+: "${HOMECINEMA_BASE_URL:=http://nas.example:8787}"
+export HOMECINEMA_BASE_URL
+: "${HOMECINEMA_VLC_HTTP_BASE_URL:=$HOMECINEMA_BASE_URL}"
+export HOMECINEMA_VLC_HTTP_BASE_URL
+# Packaged Linux default: Soft Stack libVLC (mpv Soft Stack GPU stays opt-in).
+: "${HOMECINEMA_PLAYER_ENGINE:=vlc}"
+export HOMECINEMA_PLAYER_ENGINE
+: "${HOMECINEMA_PLAYBACK_EXTERNAL_VLC:=0}"
+export HOMECINEMA_PLAYBACK_EXTERNAL_VLC
+# Soft Texture on Wayland by default. Soft Stack GPU:
+# HOMECINEMA_PLAYER_ENGINE=mpv HOMECINEMA_DIRECT_MOUNT_ROOT=/mnt
+: "${GDK_BACKEND:=wayland}"
+export GDK_BACKEND
+: "${HOMECINEMA_VLC_X11_SINK:=0}"
+export HOMECINEMA_VLC_X11_SINK
+export HOMECINEMA_DIRECT_MOUNT_ROOT="${HOMECINEMA_DIRECT_MOUNT_ROOT:-}"
+export HOMECINEMA_DIRECT_MOUNT_REMOTE_PREFIX="${HOMECINEMA_DIRECT_MOUNT_REMOTE_PREFIX:-}"
+# Prefer HTTP Range proxy for in-app play unless explicitly overridden.
+: "${HOMECINEMA_PLAYBACK_PREFER_SMB:=0}"
+export HOMECINEMA_PLAYBACK_PREFER_SMB
+export LIBRARY_SSH_HOST LIBRARY_SSH_USER LIBRARY_SSH_PASSWORD
+
+# Capture native/VLC stderr for crash triage (same support dir as Dart app.log).
+# IMPORTANT: do NOT use `tee` / process-substitution pipes here — libVLC can spam
+# stderr during 1080p+ decode; a full pipe backpressures the player and drops frames.
+_LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/com.homecinema.homecinema_desktop/logs"
+mkdir -p "$_LOG_DIR"
+_NATIVE_LOG="$_LOG_DIR/native.log"
+{
+  echo "---- $(date -Iseconds) launch engine=${HOMECINEMA_PLAYER_ENGINE} ----"
+} >>"$_NATIVE_LOG"
+
+cd "$INSTALL/desktop/bundle"
+if [[ "${HOMECINEMA_NATIVE_LOG:-1}" == "0" ]]; then
+  exec "$BIN" "$@"
+else
+  # Direct append (no intermediate process). stdout stays on the terminal/session.
+  exec "$BIN" "$@" 2>>"$_NATIVE_LOG"
+fi

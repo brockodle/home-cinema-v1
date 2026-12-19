@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Playing…</title>
+  <link rel="stylesheet" href="/retro/styles.css" />
+  <style>
+    body { margin: 0; background: #0f0f14; color: #eee; }
+    #topbar {
+      display: flex; align-items: center; gap: 1rem;
+      padding: 0.75rem 1rem; background: #1a1a24; border-bottom: 1px solid #333;
+    }
+    #topbar a { color: #9d8cff; text-decoration: none; }
+    #game { width: 100vw; height: calc(100vh - 52px); }
+    .error { padding: 2rem; text-align: center; }
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <a href="/retro/">← Library</a>
+    <span id="title">Loading…</span>
+  </div>
+  <div id="game"></div>
+  <p id="error" class="error" hidden></p>
+  <script src="/retro/player.js"></script>
+</body>
+</html>

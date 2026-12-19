@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <base href="/cast-receiver/" />
+    <title>Home Cinema Cast (CAF)</title>
+    <link rel="stylesheet" href="/cast-receiver/receiver.css" />
+  </head>
+  <body>
+    <div id="idle" class="panel">
+      <div class="logo">Home Cinema</div>
+      <p class="hint">Cast from the Home Cinema desktop app — Play on TV.</p>
+      <p id="idle-status" class="status"></p>
+    </div>
+    <div id="player" class="panel hidden">
+      <div id="backdrop" class="backdrop"></div>
+      <div class="chrome">
+        <div class="meta">
+          <div id="title" class="title"></div>
+          <div id="subtitle" class="subtitle"></div>
+        </div>
+        <div id="progress" class="progress hidden">
+          <div id="progress-bar" class="progress-bar"></div>
+        </div>
+        <div id="up-next" class="up-next hidden">
+          <div class="up-next-label">Up next</div>
+          <div id="up-next-title" class="up-next-title"></div>
+          <div id="up-next-countdown" class="up-next-countdown"></div>
+        </div>
+      </div>
+    </div>
+    <script src="/cast-receiver/receiver-caf-bootstrap.js"></script>
+  </body>
+</html>

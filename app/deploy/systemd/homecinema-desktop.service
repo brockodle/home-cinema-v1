@@ -1,0 +1,17 @@
+[Unit]
+Description=Home Cinema desktop app
+After=homecinema-server.service network-online.target
+Wants=homecinema-server.service
+# Optional: only start the UI after the API responds (requires curl).
+# After=homecinema-server.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/homecinema/desktop/bundle
+EnvironmentFile=-%h/homecinema/.env
+ExecStart=%h/homecinema/deploy/bin/homecinema-app
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

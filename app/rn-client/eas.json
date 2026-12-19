@@ -1,0 +1,69 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote",
+    "requireCommit": false
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_HOMECINEMA_BASE_URL": "http://nas.example:8787",
+        "EXPO_PUBLIC_HOMECINEMA_PUBLIC_URL": "http://127.0.0.1:8787",
+        "EXPO_PUBLIC_IMMICH_API_KEY": ""
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_HOMECINEMA_BASE_URL": "http://nas.example:8787",
+        "EXPO_PUBLIC_HOMECINEMA_PUBLIC_URL": "http://127.0.0.1:8787",
+        "EXPO_PUBLIC_IMMICH_API_KEY": ""
+      }
+    },
+    "production": {
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_HOMECINEMA_BASE_URL": "http://nas.example:8787",
+        "EXPO_PUBLIC_HOMECINEMA_PUBLIC_URL": "http://127.0.0.1:8787",
+        "EXPO_PUBLIC_IMMICH_API_KEY": ""
+      }
+    },
+    "android-tv": {
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_TV": "1",
+        "EXPO_PUBLIC_HOMECINEMA_BASE_URL": "http://nas.example:8787",
+        "EXPO_PUBLIC_HOMECINEMA_PUBLIC_URL": "http://127.0.0.1:8787",
+        "EXPO_PUBLIC_IMMICH_API_KEY": ""
+      }
+    },
+    "desktop-win": {
+      "env": {
+        "EXPO_PUBLIC_PLATFORM": "windows",
+        "EXPO_PUBLIC_HOMECINEMA_BASE_URL": "http://nas.example:8787",
+        "EXPO_PUBLIC_HOMECINEMA_PUBLIC_URL": "http://127.0.0.1:8787",
+        "EXPO_PUBLIC_IMMICH_API_KEY": ""
+      }
+    },
+    "desktop-mac": {
+      "env": {
+        "EXPO_PUBLIC_PLATFORM": "macos",
+        "EXPO_PUBLIC_HOMECINEMA_BASE_URL": "http://nas.example:8787",
+        "EXPO_PUBLIC_HOMECINEMA_PUBLIC_URL": "http://127.0.0.1:8787",
+        "EXPO_PUBLIC_IMMICH_API_KEY": ""
+      }
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}

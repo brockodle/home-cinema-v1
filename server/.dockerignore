@@ -1,0 +1,23 @@
+node_modules
+server/node_modules
+.git
+*.md
+.env
+.env.*
+!deploy/.env.nas.example
+
+# Built in-image (Alpine stage) or supplied via USE_HOST_BUILD=1 on host.
+server/dist
+
+# Live runtime data on NAS (bind-mounted at deploy) — never ship in build context.
+server/data
+server/data/**
+
+# Cast / remux caches if present outside server/data
+**/cast-remux-cache
+**/cast-hls-cache
+
+# Local tooling / IDE
+.cursor
+.vscode
+**/*.log

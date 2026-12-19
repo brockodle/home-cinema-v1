@@ -1,0 +1,21 @@
+node_modules
+server/node_modules
+server/dist
+.env
+.env.local
+docker-compose.override.yml
+server/data/*
+!server/data/.gitkeep
+
+# Secrets / local backups (never commit)
+.env.*
+!.env*.example
+deploy/immich.env
+deploy/*.bak*
+deploy/cron.log
+*.bak-*
+docker-compose.yml.bak*
+retro-library/dist/
+playwright-report/
+test-results/
+playwright/.cache/

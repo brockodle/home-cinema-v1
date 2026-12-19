@@ -1,0 +1,16 @@
+node_modules
+.tools/flutter
+dist
+.env
+*.local
+.DS_Store
+.tmp/
+tmp/
+desktop-flutter/build
+server/data/*
+server/data/**
+server/data/library-catalog.json
+server/data/library-catalog.meta.json
+desktop-flutter/pubspec.lock
+vlc_log
+desktop-flutter/vlc_log

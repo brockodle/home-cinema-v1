@@ -1,0 +1,7 @@
+# Copy to /etc/caddy/Caddyfile on Ubuntu, then: sudo systemctl reload caddy
+# Replace hostname; point DuckDNS (or your DNS A record) at this server's public IP.
+# Forward router ports 80+443 here. Home Cinema stays on localhost:8787.
+
+homecinema.duckdns.org {
+    reverse_proxy localhost:8787
+}

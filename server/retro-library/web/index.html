@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Retro Library</title>
+  <link rel="stylesheet" href="/retro/styles.css" />
+</head>
+<body>
+  <header>
+    <h1>Retro Library</h1>
+    <p class="subtitle">Small ROMs play in-browser · Large ROMs sync to RetroArch</p>
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="Search ROMs…" />
+      <select id="platform">
+        <option value="">All platforms</option>
+      </select>
+      <button id="rescan" type="button">Rescan</button>
+    </div>
+    <p id="status" class="status"></p>
+  </header>
+  <main id="grid" class="grid"></main>
+  <script src="/retro/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+# Used when EAS_NO_VCS=1 so gitignored rn-client/.env is still uploaded
+# (EXPO_PUBLIC_* must exist on the EAS worker for Metro to inline them).
+node_modules/
+.expo/
+dist/
+dist-web/
+dist-android/
+dist-ios/
+dist-desktop-win/
+dist-desktop-mac/
+dist-linux-web-shell/
+web-build/
+/ios
+/android
+.kotlin/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+*.pem
+*.tsbuildinfo
+.env*.local
+# Keep .env — package scripts write EXPO_PUBLIC_* here before eas build.

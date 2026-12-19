@@ -1,0 +1,16 @@
+[Unit]
+Description=Home Cinema SMB library server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Default install path; change %h/homecinema if you extracted elsewhere.
+WorkingDirectory=%h/homecinema
+EnvironmentFile=-%h/homecinema/.env
+ExecStart=%h/homecinema/deploy/bin/homecinema-server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

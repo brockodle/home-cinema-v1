@@ -1,0 +1,7 @@
+node_modules/
+.env
+server/.env
+server/server/data/*
+!server/server/data/.gitkeep
+playwright-report/
+test-results/

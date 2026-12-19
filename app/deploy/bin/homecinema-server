@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Start the Home Cinema Node server from an install directory.
+set -euo pipefail
+
+INSTALL="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$INSTALL"
+
+if [[ -f "$INSTALL/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$INSTALL/.env"
+  set +a
+fi
+
+export NODE_ENV="${NODE_ENV:-production}"
+export PORT="${PORT:-8787}"
+
+exec node "$INSTALL/server/dist/index.js"

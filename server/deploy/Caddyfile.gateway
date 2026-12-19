@@ -1,0 +1,134 @@
+# Unified public entry :8787 — Cloudflare tunnel → this port.
+# Home Cinema (internal :8789) + Immich (:2283) on cinema.example.com/photos
+# Home Assistant OAuth callback: /auth/external* → :8123 (Google Assistant SDK, etc.)
+
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+(immich_proxy) {
+	reverse_proxy localhost:2283 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_down Access-Control-Allow-Origin {cors_origin}
+		header_down Access-Control-Allow-Credentials true
+		header_down Access-Control-Allow-Methods "GET, POST, PUT, DELETE, PATCH, OPTIONS"
+		header_down Access-Control-Allow-Headers "Authorization, Content-Type, Accept, Accept-Language, Cache-Control, Pragma, x-immich-user-token, x-immich-check-existence"
+		header_down Access-Control-Expose-Headers "Content-Length, Content-Range, ETag, x-immich-cid"
+		transport http {
+			read_timeout 600s
+			write_timeout 600s
+		}
+	}
+}
+
+# Home Cinema API + cast receiver — SSE (/api/cast/session/events) needs flush + long timeouts.
+(homecinema_proxy) {
+	reverse_proxy localhost:8789 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}
+
+# HA OAuth / external auth callbacks only (do not expose full HA UI publicly).
+# Tunnel is HTTPS; force proto so HA builds correct redirect URIs.
+(ha_oauth_proxy) {
+	reverse_proxy localhost:8123 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto https
+	}
+}
+
+# Pi Control / touchscreen-home on the NAS (aliased :3080 — not Immich, not cinema).
+# Public: https://cinema.example.com/picontrol → strip → localhost:3080
+(picontrol_proxy) {
+	reverse_proxy localhost:3080 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}
+
+:8787 {
+	request_body {
+		max_size 0
+	}
+
+	map {http.request.header.Origin} {cors_origin} {
+		default https://cinema.example.com
+	}
+
+	@homecinema_root path /
+	@homecinema_tv path /tv /tv/
+	@homecinema_cast path /cast-receiver /cast-receiver/*
+	@homecinema_api path /api/library* /api/cast* /api/games* /api/now-playing* /api/health /api/diag* /api/config /api/file
+
+	handle @homecinema_root {
+		import homecinema_proxy
+	}
+	handle @homecinema_tv {
+		import homecinema_proxy
+	}
+	handle @homecinema_cast {
+		import homecinema_proxy
+	}
+	handle @homecinema_api {
+		import homecinema_proxy
+	}
+
+	# More specific than Immich's /auth* catch-all
+	@ha_oauth path /auth/external /auth/external/*
+	handle @ha_oauth {
+		import ha_oauth_proxy
+	}
+
+	# Before Immich catch-all — dedicated NAS app on :3080
+	# Trailing slash so absolute Vite assets (/picontrol/assets/…) match this site.
+	redir /picontrol /picontrol/ 308
+	handle_path /picontrol/* {
+		import picontrol_proxy
+	}
+
+	@immich_cors_preflight {
+		method OPTIONS
+		not path /api/library* /api/cast* /api/games* /api/now-playing* /api/health /api/diag* /api/config /api/file /auth/external* /picontrol*
+		path /api/* /photos* /_app/* /auth* /albums* /sharing* /share* /service-worker.js /.well-known*
+	}
+	handle @immich_cors_preflight {
+		header Access-Control-Allow-Origin {cors_origin}
+		header Access-Control-Allow-Credentials true
+		header Access-Control-Allow-Methods "GET, POST, PUT, DELETE, PATCH, OPTIONS"
+		header Access-Control-Allow-Headers "Authorization, Content-Type, Accept, Accept-Language, Cache-Control, Pragma, x-immich-user-token, x-immich-check-existence"
+		header Access-Control-Max-Age "86400"
+		respond 204
+	}
+
+	handle_path /photos* {
+		import immich_proxy
+	}
+
+	handle {
+		import immich_proxy
+	}
+}

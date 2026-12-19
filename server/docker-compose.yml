@@ -1,0 +1,49 @@
+# Home Cinema API server — run on the NAS where /mnt/* library roots exist.
+#
+#   cp deploy/.env.nas.example .env   # edit secrets + paths
+#   npm run docker:up:build
+#
+# Public :8787 is the Caddy gateway (Cloudflare tunnel target).
+# Home Cinema listens on :8789 (host network, Cast mDNS). Immich on :2283 (~/Docker/immich).
+services:
+  homecinema:
+    build:
+      context: .
+      args:
+        USE_HOST_BUILD: ${USE_HOST_BUILD:-0}
+        FFMPEG_IMAGE: ${FFMPEG_IMAGE:-jrottenberg/ffmpeg:7.1-nvidia2204}
+    container_name: home_cinema_server
+    network_mode: host
+    gpus: all
+    env_file:
+      - .env
+    environment:
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://nas.example:8787}
+      PORT: ${HOMECINEMA_INTERNAL_PORT:-8789}
+      NODE_ENV: production
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+      LD_LIBRARY_PATH: /usr/lib/x86_64-linux-gnu:/usr/local/lib:/usr/local/cuda/lib64:/usr/local/cuda/targets/x86_64-linux/lib
+      CAST_HWACCEL: ${CAST_HWACCEL:-nvenc}
+      CAST_STREAM_MODE: ${CAST_STREAM_MODE:-hls}
+      CAST_DMR_FIRST: ${CAST_DMR_FIRST:-1}
+    volumes:
+      - ./server/data:/app/server/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /dev/dri:/dev/dri:ro
+      - /mnt/media/movies:/mnt/media/movies:ro
+      - /mnt/media/tv:/mnt/media/tv:ro
+      - /mnt/media/movies-extra:/mnt/media/movies-extra:ro
+      - /mnt/media/movies2:/mnt/media/movies2:ro
+      - /mnt/media/music-videos:/mnt/media/music-videos:ro
+    restart: unless-stopped
+
+  gateway:
+    image: caddy:2-alpine
+    container_name: homecinema_gateway
+    network_mode: host
+    depends_on:
+      - homecinema
+    volumes:
+      - ./deploy/Caddyfile.gateway:/etc/caddy/Caddyfile:ro
+    restart: unless-stopped

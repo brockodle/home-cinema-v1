@@ -1,0 +1,24 @@
+{
+  "name": "home_cinema_server",
+  "private": true,
+  "scripts": {
+    "build": "npm run build -w server",
+    "start": "npm run start -w server",
+    "dev": "npm run dev -w server",
+    "docker:up": "docker compose up -d",
+    "docker:up:build": "bash scripts/docker-build.sh && docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:stop": "docker compose stop",
+    "docker:restart": "docker compose restart",
+    "docker:logs": "docker compose logs -f",
+    "docker:ps": "docker compose ps",
+    "docker:build": "bash scripts/docker-build.sh",
+    "docker:rebuild": "bash scripts/docker-build.sh --no-cache && docker compose up -d",
+    "catalog:restore-from-cache": "npm run catalog:restore-from-cache -w server",
+    "catalog:dedupe": "npm run catalog:dedupe -w server",
+    "verify:jellyfin-watch-sync": "bash scripts/verify-jellyfin-watch-sync.sh"
+  },
+  "workspaces": [
+    "server"
+  ]
+}
