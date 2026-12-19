@@ -32,6 +32,7 @@ import {
   parseOptionalFfprobeSubtitleIndex,
   probeMediaStreamsForLibraryFile,
 } from "./media-streams-probe.js";
+import { getChapterThumbForLibraryFile } from "./media-chapter-thumb.js";
 import { buildLibraryInternalFileUrl } from "./library-internal-file-url.js";
 import {
   subdlApiKeyConfigured,
@@ -146,8 +147,15 @@ import {
 } from "./artist-meta-resolve.js";
 import {
   readCachedMuxedSubtitleSrt,
+  writeCachedMuxedSubtitleSrt,
 } from "./subtitle-local-cache.js";
 import { extractEmbeddedSubtitleSrt, subtitleExtractInputForFileRef } from "./subtitle-extract.js";
+import { parseSubtitleSource } from "./subtitle-source.js";
+import {
+  listSiblingSubtitles,
+  pickPreferredSibling,
+  readSiblingSubtitleSrt,
+} from "./subtitle-siblings.js";
 import {
   clearAllPlaybackProgress,
   deletePlaybackProgress,
@@ -1860,18 +1868,93 @@ export function registerLibraryRoutes(
           400
         );
       }
+      const norm = normalizeLibraryCatalogRelPath(rel);
+      let siblings: Awaited<ReturnType<typeof listSiblingSubtitles>> = [];
+      try {
+        siblings = await listSiblingSubtitles(storage, entry, norm);
+      } catch {
+        siblings = [];
+      }
       const result = await probeMediaStreamsForLibraryFile(entry.id, rel);
       if (!result.ok) {
-        const status = result.error === "ffmpeg_missing" ? 503 : 502;
+        // Prefer 4xx/503 over 502: Cloudflare replaces origin 502 with a
+        // CORS-less error page → browsers report "Failed to fetch".
+        // Still return sibling .srt discovery so clients can sideload without
+        // a successful ffprobe (e.g. transient probe auth/path issues).
+        const status = result.error === "ffmpeg_missing" ? 503 : 422;
         return c.json(
           {
             error: result.error,
             message: result.message,
+            siblingSubtitles: siblings,
           },
           status
         );
       }
-      return c.json(result);
+      return c.json({
+        ...result,
+        siblingSubtitles: siblings,
+      });
+    } catch (e) {
+      return c.json(
+        {
+          error: "bad_path",
+          message: formatUnknownError(e),
+        },
+        400
+      );
+    }
+  });
+
+  /**
+   * Soft Stack chapter tile still: ffmpeg seek → cached WebP.
+   * Query: root, path, startSec.
+   */
+  app.get("/api/library/chapter-thumb", async (c) => {
+    const entry = resolveRootEntry(c, roots);
+    if (!entry) return c.json({ error: "bad_root" }, 400);
+    const rel = c.req.query("path");
+    if (!rel) return c.json({ error: "missing_path" }, 400);
+    const startRaw = c.req.query("startSec");
+    const startSec = startRaw != null && startRaw !== "" ? Number(startRaw) : NaN;
+    if (!Number.isFinite(startSec) || startSec < 0) {
+      return c.json(
+        { error: "bad_start", message: "startSec must be a non-negative number." },
+        400
+      );
+    }
+    try {
+      safeRelativeLibraryPath(rel);
+      const base = path.basename(rel.replace(/[/\\]/g, "/"));
+      if (!isVideoFile(base)) {
+        return c.json(
+          { error: "video_only", message: "Chapter thumbs are for video files." },
+          400
+        );
+      }
+      const target = libraryPathToTargetEntry(entry, rel);
+      const result = await getChapterThumbForLibraryFile({
+        rootId: entry.id,
+        rel,
+        startSec,
+        localAbsolutePath:
+          target.backend === "local" ? target.absolutePath : null,
+      });
+      if (!result.ok) {
+        const status = result.error === "ffmpeg_missing" ? 503 : 422;
+        return c.json(
+          { error: result.error, message: result.message },
+          status
+        );
+      }
+      return new Response(new Uint8Array(result.bytes), {
+        status: 200,
+        headers: {
+          "Content-Type": result.contentType,
+          "Cache-Control": "public, max-age=86400",
+          ...(result.cacheHit ? { "X-HomeCinema-Cache": "hit" } : {}),
+        },
+      });
     } catch (e) {
       return c.json(
         {
@@ -2120,14 +2203,27 @@ export function registerLibraryRoutes(
         if (startSec != null) remuxOpts.startSec = startSec;
         if (audioIndex != null) remuxOpts.audioIndex = audioIndex;
         if (subtitleIndex !== undefined) remuxOpts.subtitleIndex = subtitleIndex;
-        // SSH/local pipe — never HTTP-loopback into this process (starves /api/health).
+        const maxHRaw = c.req.query("maxHeight");
+        if (maxHRaw != null && maxHRaw !== "") {
+          const n = Number(maxHRaw);
+          if (Number.isFinite(n) && n >= 240) remuxOpts.maxHeight = Math.round(n);
+        }
+        // startSec>0 → path/HTTP (seekable). Pipe+`-ss` on SSH reads from byte 0
+        // and hangs continue-watching remux. startSec=0 still prefers storage pipe
+        // to avoid HTTP loopback saturating the event loop.
         const input = resolveCastRemuxInput(
           storage,
           target,
           c.req.url,
           entry.id,
-          rel
+          rel,
+          { startSec }
         );
+        if (startSec != null && startSec > 0.05) {
+          console.log(
+            `[Home Cinema] live remux resume root=${entry.id} startSec=${startSec.toFixed(1)} via ${input.kind}`
+          );
+        }
         const stream = remuxLibraryInputToFmp4(
           input,
           base,
@@ -2324,6 +2420,158 @@ export function registerLibraryRoutes(
   });
 
   /**
+   * Resolve SRT text for overlay/sideload.
+   * Query: `root`, `path`, `source=embedded|subdl|sibling`, optional `subtitleIndex`
+   * (required for embedded). Ensures cache is populated then returns UTF-8 SRT.
+   */
+  app.get("/api/library/subtitle/file", async (c) => {
+    const entry = resolveRootEntry(c, roots);
+    if (!entry) return c.json({ error: "bad_root" }, 400);
+    const relRaw = c.req.query("path");
+    if (!relRaw?.trim()) return c.json({ error: "missing_path" }, 400);
+    const source = parseSubtitleSource(c.req.query("source") ?? "embedded");
+    if (!source) {
+      return c.json(
+        {
+          error: "bad_source",
+          message: "source must be embedded, subdl, or sibling",
+        },
+        400
+      );
+    }
+    try {
+      safeRelativeLibraryPath(relRaw);
+      const norm = normalizeLibraryCatalogRelPath(relRaw);
+      const base = path.basename(norm.replace(/[/\\]/g, "/"));
+      if (!isVideoFile(base)) {
+        return c.json({ error: "not_a_video_file", message: relRaw }, 400);
+      }
+
+      let text: string | null = null;
+      let cached = false;
+
+      if (source === "embedded") {
+        const subIdx = parseOptionalFfprobeStreamIndex(
+          c.req.query("subtitleIndex")
+        );
+        if (subIdx == null) {
+          return c.json({ error: "missing_subtitle_index" }, 400);
+        }
+        if (!isFfmpegAvailable()) {
+          return c.json(
+            {
+              error: "ffmpeg_missing",
+              hint: "Install ffmpeg on the server for subtitle extract.",
+            },
+            503
+          );
+        }
+        const target = libraryPathToTargetEntry(entry, norm);
+        const sourceUrl = subtitleExtractInputForFileRef(
+          target,
+          c.req.url,
+          entry.id,
+          norm
+        );
+        const langQ = (c.req.query("language") ?? "").trim() || undefined;
+        const extracted = await extractEmbeddedSubtitleSrt(
+          sourceUrl,
+          entry.id,
+          norm,
+          subIdx,
+          c.req.raw.signal,
+          { language: langQ }
+        );
+        text = extracted.text;
+        cached = extracted.cached;
+      } else if (source === "subdl") {
+        text = await readCachedMuxedSubtitleSrt(entry.id, norm, undefined, "subdl");
+        if (text == null || text.trim().length === 0) {
+          return c.json(
+            {
+              error: "subdl_local_miss",
+              message: "No cached SubDL subtitle for this file.",
+            },
+            404
+          );
+        }
+        cached = true;
+      } else {
+        // sibling — prefer cache, else read from library and cache
+        text = await readCachedMuxedSubtitleSrt(
+          entry.id,
+          norm,
+          undefined,
+          "sibling"
+        );
+        if (text != null && text.trim().length > 0) {
+          cached = true;
+        } else {
+          const siblings = await listSiblingSubtitles(storage, entry, norm);
+          const pick = pickPreferredSibling(siblings, base);
+          if (!pick) {
+            return c.json(
+              {
+                error: "sibling_miss",
+                message: "No sidecar .srt next to this video.",
+              },
+              404
+            );
+          }
+          text = await readSiblingSubtitleSrt(storage, entry, pick.path);
+          await writeCachedMuxedSubtitleSrt(
+            entry.id,
+            norm,
+            text,
+            undefined,
+            "sibling"
+          );
+          cached = false;
+        }
+      }
+
+      return new Response(text, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/x-subrip; charset=utf-8",
+          "Cache-Control": "private, max-age=300",
+          "X-HomeCinema-Subtitle-Cached": cached ? "1" : "0",
+          "X-HomeCinema-Subtitle-Source": source,
+        },
+      });
+    } catch (e) {
+      const msg = formatUnknownError(e);
+      if (/pgs_ocr_unavailable/i.test(msg)) {
+        return c.json(
+          {
+            error: "subtitle_ocr_unavailable",
+            message:
+              "Bitmap/PGS tracks need OCR on the server (pgsrip). " +
+              "Install with: pip install 'pgsrip[rapidocr]'.",
+          },
+          503
+        );
+      }
+      if (/pgsrip|pgs_ocr|Bitmap|bitmap|hdmv_pgs/i.test(msg)) {
+        return c.json(
+          {
+            error: "subtitle_ocr_failed",
+            message: msg.slice(0, 500),
+          },
+          502
+        );
+      }
+      return c.json(
+        {
+          error: "subtitle_file_failed",
+          message: msg,
+        },
+        502
+      );
+    }
+  });
+
+  /**
    * Extract one embedded subtitle stream to SRT (cached per root/path/subtitleIndex).
    * Query: `root`, `path`, `subtitleIndex` (ffprobe absolute stream index).
    */
@@ -2360,12 +2608,14 @@ export function registerLibraryRoutes(
         entry.id,
         norm
       );
+      const langQ = (c.req.query("language") ?? "").trim() || undefined;
       const { text, cached } = await extractEmbeddedSubtitleSrt(
         sourceUrl,
         entry.id,
         norm,
         subIdx,
-        c.req.raw.signal
+        c.req.raw.signal,
+        { language: langQ }
       );
       return new Response(text, {
         status: 200,
@@ -2377,14 +2627,24 @@ export function registerLibraryRoutes(
       });
     } catch (e) {
       const msg = formatUnknownError(e);
-      if (msg.includes("bitmap") || msg.includes("Bitmap")) {
+      if (/pgs_ocr_unavailable/i.test(msg)) {
         return c.json(
           {
-            error: "subtitle_bitmap_unsupported",
+            error: "subtitle_ocr_unavailable",
             message:
-              "Bitmap/DVD subtitles cannot be extracted as SRT; use Download subtitles or external VLC.",
+              "Bitmap/PGS tracks need OCR on the server (pgsrip). " +
+              "Install with: pip install 'pgsrip[rapidocr]'.",
           },
-          422
+          503
+        );
+      }
+      if (/pgsrip|pgs_ocr|Bitmap|bitmap|hdmv_pgs/i.test(msg)) {
+        return c.json(
+          {
+            error: "subtitle_ocr_failed",
+            message: msg.slice(0, 500),
+          },
+          502
         );
       }
       return c.json(
@@ -2471,6 +2731,22 @@ export function registerLibraryRoutes(
         text = await runWithMetadataExternalFetchAllowed(() =>
           subdlDownloadSubtitleSrt(slug, { seasonNumber, episodeNumber })
         );
+        if (cacheEntry && normForCache) {
+          try {
+            await writeCachedMuxedSubtitleSrt(
+              cacheEntry.id,
+              normForCache,
+              text,
+              undefined,
+              "subdl"
+            );
+          } catch (err) {
+            console.warn(
+              "[Home Cinema] subdl: could not persist unpack subtitle cache:",
+              formatUnknownError(err)
+            );
+          }
+        }
       } else {
         const archiveBuf = await runWithMetadataExternalFetchAllowed(() =>
           subdlDownloadZipBuffer(slug)
@@ -2500,6 +2776,13 @@ export function registerLibraryRoutes(
                 seasonNumber,
                 episodeNumber,
               });
+              await writeCachedMuxedSubtitleSrt(
+                cacheEntry.id,
+                normForCache,
+                text,
+                undefined,
+                "subdl"
+              );
             }
           } else {
             text = extractBestSrtFromRarBuffer(archiveBuf, {
@@ -2529,12 +2812,48 @@ export function registerLibraryRoutes(
               seasonNumber,
               episodeNumber,
             });
+            await writeCachedMuxedSubtitleSrt(
+              cacheEntry.id,
+              normForCache,
+              text,
+              undefined,
+              "subdl"
+            );
           }
         } else {
           text = extractBestSrtFromZipBuffer(archiveBuf, {
             seasonNumber,
             episodeNumber,
           });
+        }
+      }
+
+      // Persist always writes via persistSubdl*; fallback extracts above also write.
+      // Ensure single-file zip/rar without persist still lands in the shared cache.
+      if (
+        cacheEntry &&
+        normForCache &&
+        episodesCached === 0 &&
+        !isUnpackFile
+      ) {
+        try {
+          const existing = await readCachedMuxedSubtitleSrt(
+            cacheEntry.id,
+            normForCache,
+            undefined,
+            "subdl"
+          );
+          if (existing == null || existing.trim().length === 0) {
+            await writeCachedMuxedSubtitleSrt(
+              cacheEntry.id,
+              normForCache,
+              text,
+              undefined,
+              "subdl"
+            );
+          }
+        } catch {
+          /* best-effort */
         }
       }
 
@@ -3486,7 +3805,16 @@ export function registerLibraryRoutes(
       }
     }
     try {
-      const entries = await listPlaybackProgress();
+      const limitQ = c.req.query("limit");
+      const offsetQ = c.req.query("offset");
+      const limit =
+        limitQ != null && limitQ.length > 0 ? Number(limitQ) : undefined;
+      const offset =
+        offsetQ != null && offsetQ.length > 0 ? Number(offsetQ) : undefined;
+      const entries = await listPlaybackProgress({
+        limit: Number.isFinite(limit) ? limit : undefined,
+        offset: Number.isFinite(offset) ? offset : undefined,
+      });
       return c.json({ entries });
     } catch (e) {
       return c.json(

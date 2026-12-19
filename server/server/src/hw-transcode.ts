@@ -148,11 +148,25 @@ export function ffmpegNvencRuntimeWorks(): boolean {
 
 export function resolveCastHwAccel(): CastHwAccelMode {
   const mode = castHwAccelEnv();
-  if (mode === "off" || mode === "software") return "software";
-  if (mode === "nvenc") {
-    return ffmpegNvencRuntimeWorks() ? "nvenc" : "software";
+  if (mode === "off" || mode === "software") {
+    console.warn(
+      `[HomeCinema] CAST_HWACCEL=${mode || "software"} — emergency software path; HW is required when GPU works`
+    );
+    return "software";
   }
-  return ffmpegNvencRuntimeWorks() ? "nvenc" : "software";
+  const works = ffmpegNvencRuntimeWorks();
+  if (works) return "nvenc";
+  // GPU encode unavailable: fail-visible (no silent happy-path software).
+  console.error(
+    "[HomeCinema] NVENC unavailable — cast HW encode cannot run. " +
+      "Fix CUDA/NVENC drivers, or set CAST_HWACCEL=software only as emergency."
+  );
+  if (mode === "nvenc") {
+    throw new Error(
+      "CAST_HWACCEL=nvenc required but NVENC runtime probe failed"
+    );
+  }
+  return "software";
 }
 
 export function cudaDecoderForCodec(codec: string): string | null {

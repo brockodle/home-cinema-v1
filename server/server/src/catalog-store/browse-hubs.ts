@@ -7,6 +7,7 @@ import {
   groupMovieCatalogRows,
   groupTvShowRows,
   libraryAlphabetBucket,
+  libraryBrowseSearchKey,
   librarySortTitleKey,
   slimBrowseRow,
   type LibraryBrowseCategory,
@@ -135,7 +136,7 @@ export function queryBrowseHubs(
     letterRaw != null && letterRaw !== "" && letterRaw.toLowerCase() !== "all"
       ? letterRaw.toUpperCase()
       : null;
-  const q = opts.q?.trim().toLowerCase() ?? "";
+  const q = libraryBrowseSearchKey(opts.q ?? "");
 
   let sql = `SELECT row_json FROM browse_hubs WHERE category = @category`;
   const params: Record<string, unknown> = { category: opts.category };
@@ -148,7 +149,8 @@ export function queryBrowseHubs(
   let rows = all.map((r) => JSON.parse(r.row_json) as LibraryBrowseRow);
   if (q.length >= 2) {
     rows = rows.filter((r) => {
-      const t = typeof r.title === "string" ? r.title.toLowerCase() : "";
+      const t =
+        typeof r.title === "string" ? libraryBrowseSearchKey(r.title) : "";
       return t.includes(q);
     });
   }
@@ -178,11 +180,11 @@ export function buildBrowsePageFromItems(
     limit: opts.limit,
     slim: opts.slim,
   });
-  const q = opts.q?.trim().toLowerCase() ?? "";
+  const q = libraryBrowseSearchKey(opts.q ?? "");
   if (q.length >= 2) {
     const filtered = result.rows.filter((r) => {
       const t =
-        typeof r.title === "string" ? r.title.toLowerCase() : "";
+        typeof r.title === "string" ? libraryBrowseSearchKey(r.title) : "";
       return t.includes(q);
     });
     result = {

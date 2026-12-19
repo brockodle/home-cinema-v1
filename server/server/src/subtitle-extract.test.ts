@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import type { LibraryFileRef } from "./library-file-ref.js";
 import { subtitleExtractInputForFileRef } from "./subtitle-extract.js";
 
@@ -8,14 +9,15 @@ describe("subtitleExtractInputForFileRef", () => {
       backend: "local",
       absolutePath: "/mnt/media/Movies/foo.mkv",
     };
-    expect(
+    assert.equal(
       subtitleExtractInputForFileRef(
         ref,
         "http://127.0.0.1:8787/api/library/subtitle/extract?root=0&path=foo.mkv",
         0,
         "foo.mkv"
-      )
-    ).toBe("/mnt/media/Movies/foo.mkv");
+      ),
+      "/mnt/media/Movies/foo.mkv"
+    );
   });
 
   it("uses internal HTTP URL for ssh backend", () => {
@@ -29,7 +31,7 @@ describe("subtitleExtractInputForFileRef", () => {
       0,
       "foo.mkv"
     );
-    expect(url).toContain("/api/library/file");
-    expect(url).toContain("path=foo.mkv");
+    assert.match(url, /\/api\/library\/file/);
+    assert.match(url, /path=foo\.mkv/);
   });
 });

@@ -1,14 +1,17 @@
 import type { Hono } from "hono";
+import { corsOriginResolver } from "./auth/auth-cors.js";
 
 /** Home Cinema-owned `/api` routes — never forwarded to Immich. */
 const HOME_CINEMA_API_PREFIXES = [
   "/api/health",
+  "/api/auth",
   "/api/library",
   "/api/cast",
   "/api/games",
   "/api/config",
   "/api/file",
   "/api/diag",
+  "/api/now-playing",
 ] as const;
 
 export function immichUpstreamBase(): string | null {
@@ -23,6 +26,27 @@ function isHomeCinemaApiPath(pathname: string): boolean {
   return HOME_CINEMA_API_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
+}
+
+/** Immich often returns a fixed ACAO (e.g. localhost:8081); strip and re-apply ours. */
+function applyBrowserCors(outHeaders: Headers, requestOrigin: string | undefined): void {
+  for (const key of [...outHeaders.keys()]) {
+    if (key.toLowerCase().startsWith("access-control-")) {
+      outHeaders.delete(key);
+    }
+  }
+  const allowed = requestOrigin
+    ? corsOriginResolver(requestOrigin)
+    : undefined;
+  if (allowed) {
+    outHeaders.set("Access-Control-Allow-Origin", allowed);
+    outHeaders.set("Access-Control-Allow-Credentials", "true");
+    outHeaders.set(
+      "Access-Control-Expose-Headers",
+      "Content-Length, Content-Range, ETag, x-immich-cid"
+    );
+    outHeaders.set("Vary", "Origin");
+  }
 }
 
 /**
@@ -72,6 +96,7 @@ export function registerImmichProxy(app: Hono): void {
 
     const outHeaders = new Headers(res.headers);
     outHeaders.delete("transfer-encoding");
+    applyBrowserCors(outHeaders, c.req.header("Origin") ?? undefined);
     return new Response(res.body, {
       status: res.status,
       statusText: res.statusText,

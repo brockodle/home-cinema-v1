@@ -11,17 +11,40 @@ export type CastRemuxInput =
   | { kind: "http"; url: string }
   | { kind: "storage"; readFull: () => Promise<Readable> };
 
+export type ResolveCastRemuxInputOpts = {
+  /**
+   * Resume / scrub offset. SSH pipes are not seekable — `-ss` before `-i pipe:0`
+   * forces ffmpeg to read+discard from byte 0 (looks hung on continue-watching).
+   * When set, use path or raw HTTP so ffmpeg can seek.
+   */
+  startSec?: number;
+};
+
 /** ffmpeg/ffprobe input: local path, SSH storage pipe, or loopback HTTP fallback. */
 export function resolveCastRemuxInput(
   storage: LibraryStoragePool,
   ref: LibraryFileRef,
   requestUrl: string,
   rootId: number,
-  rel: string
+  rel: string,
+  opts?: ResolveCastRemuxInputOpts
 ): CastRemuxInput {
+  const startSec = opts?.startSec;
+  const resuming =
+    startSec != null && Number.isFinite(startSec) && startSec > 0.05;
+
   if (ref.backend === "local") {
     return { kind: "path", path: ref.absolutePath };
   }
+
+  // Resume on SSH: raw file HTTP (no remux) so `-ss` can seek — same pattern as cast HLS.
+  if (resuming) {
+    return {
+      kind: "http",
+      url: buildLibraryInternalFileUrl(requestUrl, rootId, rel),
+    };
+  }
+
   return {
     kind: "storage",
     readFull: () => storage.getReadStream(ref),

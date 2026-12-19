@@ -15,10 +15,10 @@
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-For {remote_host}
 		header_up X-Forwarded-Proto {scheme}
-		header_down Access-Control-Allow-Origin {cors_origin}
+		header_down Access-Control-Allow-Origin {vars.cors_origin}
 		header_down Access-Control-Allow-Credentials true
 		header_down Access-Control-Allow-Methods "GET, POST, PUT, DELETE, PATCH, OPTIONS"
-		header_down Access-Control-Allow-Headers "Authorization, Content-Type, Accept, Accept-Language, Cache-Control, Pragma, x-immich-user-token, x-immich-check-existence"
+		header_down Access-Control-Allow-Headers "Authorization, Content-Type, Accept, Accept-Language, Cache-Control, Pragma, Range, x-api-key, X-Api-Key, x-immich-user-token, x-immich-check-existence"
 		header_down Access-Control-Expose-Headers "Content-Length, Content-Range, ETag, x-immich-cid"
 		transport http {
 			read_timeout 600s
@@ -75,14 +75,18 @@
 		max_size 0
 	}
 
-	map {http.request.header.Origin} {cors_origin} {
-		default https://cinema.example.com
+	# Reflect Expo / LAN origins; production stays pinned.
+	# (map → placeholder was emitted literally on this Caddy build.)
+	@dev_cors_origin {
+		header_regexp Origin (?i)^https?://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(:\d+)?$
 	}
+	vars cors_origin https://cinema.example.com
+	vars @dev_cors_origin cors_origin {http.request.header.Origin}
 
 	@homecinema_root path /
 	@homecinema_tv path /tv /tv/
 	@homecinema_cast path /cast-receiver /cast-receiver/*
-	@homecinema_api path /api/library* /api/cast* /api/games* /api/now-playing* /api/health /api/diag* /api/config /api/file
+	@homecinema_api path /api/library* /api/cast* /api/games* /api/now-playing* /api/health /api/diag* /api/config /api/file /api/auth*
 
 	handle @homecinema_root {
 		import homecinema_proxy
@@ -112,14 +116,14 @@
 
 	@immich_cors_preflight {
 		method OPTIONS
-		not path /api/library* /api/cast* /api/games* /api/now-playing* /api/health /api/diag* /api/config /api/file /auth/external* /picontrol*
+		not path /api/library* /api/cast* /api/games* /api/now-playing* /api/health /api/diag* /api/config /api/file /api/auth* /auth/external* /picontrol*
 		path /api/* /photos* /_app/* /auth* /albums* /sharing* /share* /service-worker.js /.well-known*
 	}
 	handle @immich_cors_preflight {
-		header Access-Control-Allow-Origin {cors_origin}
+		header Access-Control-Allow-Origin {vars.cors_origin}
 		header Access-Control-Allow-Credentials true
 		header Access-Control-Allow-Methods "GET, POST, PUT, DELETE, PATCH, OPTIONS"
-		header Access-Control-Allow-Headers "Authorization, Content-Type, Accept, Accept-Language, Cache-Control, Pragma, x-immich-user-token, x-immich-check-existence"
+		header Access-Control-Allow-Headers "Authorization, Content-Type, Accept, Accept-Language, Cache-Control, Pragma, Range, x-api-key, X-Api-Key, x-immich-user-token, x-immich-check-existence"
 		header Access-Control-Max-Age "86400"
 		respond 204
 	}

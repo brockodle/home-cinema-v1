@@ -9,6 +9,7 @@ import {
   catalogBrowsePageSize,
   resolveCatalogBrowseLimit,
   libraryAlphabetBucket,
+  libraryBrowseSearchKey,
   librarySortTitleKey,
   slimBrowseRow,
 } from "./library-browse.js";
@@ -27,10 +28,21 @@ function movie(partial: Partial<CatalogItem> & Pick<CatalogItem, "path">): Catal
   };
 }
 
-test("libraryAlphabetBucket mirrors music rules", () => {
+test("libraryAlphabetBucket strips leading The for organization", () => {
   assert.equal(libraryAlphabetBucket("Star Wars"), "S");
   assert.equal(libraryAlphabetBucket("007"), "#");
   assert.equal(librarySortTitleKey("The Matrix"), "matrix");
+  assert.equal(libraryAlphabetBucket("The Matrix"), "M");
+  assert.equal(libraryAlphabetBucket("the lord of the rings"), "L");
+  assert.equal(libraryAlphabetBucket("THE Office"), "O");
+  assert.equal(
+    libraryBrowseSearchKey("Star Trek: The Next Generation"),
+    libraryBrowseSearchKey("Star Trek The Next Generation")
+  );
+  assert.equal(
+    libraryBrowseSearchKey("Star Trek: The Next Generation"),
+    "star trek the next generation"
+  );
 });
 
 test("resolveCatalogBrowseLimit honors client sizes and all", () => {
@@ -222,8 +234,6 @@ test("buildLibraryBrowsePage dedupes duplicate catalog rows in TV hub counts", (
   assert.equal(page.rows[0]!.gridSubtitle, "2 episodes · 1 season");
   const eps = page.rows[0]!._tvHubEpisodes as CatalogItem[];
   assert.equal(eps.length, 2);
-});
-
 });
 
 test("buildLibraryBrowsePage All returns all movie rows; # filters non-alpha", () => {

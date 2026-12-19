@@ -21,14 +21,6 @@ export type LibraryBrowseResult = {
 
 const ALPHA_RE = /[A-Za-z]/;
 
-export function libraryAlphabetBucket(title: string): string {
-  const trimmed = title.trim();
-  if (!trimmed) return "#";
-  const first = trimmed[0]!;
-  if (ALPHA_RE.test(first)) return first.toUpperCase();
-  return "#";
-}
-
 export function librarySortTitleKey(raw: string): string {
   const t = raw.trim();
   if (!t) return "";
@@ -41,6 +33,29 @@ export function librarySortTitleKey(raw: string): string {
     }
   }
   return t.toLowerCase();
+}
+
+/** A–Z / `#` bucket after stripping a leading English "The " (e.g. The Matrix → M). */
+export function libraryAlphabetBucket(title: string): string {
+  const key = librarySortTitleKey(title);
+  if (!key) return "#";
+  const first = key[0]!;
+  if (ALPHA_RE.test(first)) return first.toUpperCase();
+  return "#";
+}
+
+/**
+ * Punctuation-insensitive browse search key.
+ * "Star Trek: The Next Generation" ≡ "Star Trek The Next Generation".
+ */
+export function libraryBrowseSearchKey(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
 }
 
 export function librarySortTitleKeyForItem(item: CatalogItem): string {

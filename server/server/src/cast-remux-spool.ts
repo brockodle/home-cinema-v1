@@ -155,7 +155,18 @@ function remuxToCastMp4File(
     "-fflags",
     "+genpts+discardcorrupt",
   ];
-  if (start > 0) args.push("-ss", String(start));
+
+  // Same hybrid seek as live remux: input-only `-ss` + video copy → audio leads.
+  const seekable = input.kind === "path" || input.kind === "http";
+  let fineSeekSec = 0;
+  if (start > 0 && seekable) {
+    if (start > 5) {
+      args.push("-ss", String(start - 3));
+      fineSeekSec = 3;
+    } else {
+      fineSeekSec = start;
+    }
+  }
 
   args.push(...videoArgs.inputArgs);
 
@@ -171,6 +182,10 @@ function remuxToCastMp4File(
       "Mozilla/5.0 (compatible; HomeCinema/1.0; +https://github.com/)"
     );
     args.push("-i", input.url);
+  }
+
+  if (start > 0) {
+    args.push("-ss", String(seekable ? fineSeekSec : start));
   }
 
   args.push("-map", "0:v:0", "-map", "0:a:0");
@@ -331,7 +346,8 @@ export async function ensureCastRemuxFile(opts: {
     opts.fileRef,
     opts.requestUrl,
     opts.root,
-    opts.rel
+    opts.rel,
+    { startSec }
   );
   const probeHttpUrl = castRemuxProbeUrl(opts.requestUrl, opts.root, opts.rel);
   const inputLabel =
@@ -340,6 +356,11 @@ export async function ensureCastRemuxFile(opts: {
       : input.kind === "storage"
         ? "ssh:storage-pipe"
         : `http:${input.url}`;
+  if (startSec > 0.05) {
+    console.log(
+      `[Home Cinema] cast remux resume startSec=${startSec.toFixed(1)} via ${input.kind}`
+    );
+  }
 
   const job = (async () => {
     const releaseEncode = await acquireRemuxEncodeSlot();

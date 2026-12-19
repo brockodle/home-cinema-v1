@@ -133,34 +133,36 @@ export async function sshStat(remotePath: string): Promise<{ size: number }> {
   });
 }
 
+/**
+ * Open a remote read stream.
+ *
+ * Do **not** await the first `readable` byte while holding a read slot: when
+ * browsers abort mid-handshake (or SFTP stalls), slots never release and
+ * every later `/api/library/file` hang — music shows only the video NP DELETE.
+ */
 export async function sshGetReadStream(
   remotePath: string,
   range?: LibraryByteRange
 ): Promise<Readable> {
   const release = await acquireSftpReadSlot();
+  let slotReleased = false;
+  const releaseOnce = () => {
+    if (slotReleased) return;
+    slotReleased = true;
+    release();
+  };
   try {
-    const stream = await withSftp(
-      (sftp) =>
-        new Promise<Readable>((resolve, reject) => {
-          const opts =
-            range != null ? { start: range.start, end: range.end } : undefined;
-          const rs = sftp.createReadStream(remotePath, opts);
-          rs.once("error", reject);
-          rs.once("readable", () => resolve(rs));
-        })
-    );
-    let slotReleased = false;
-    const releaseOnce = () => {
-      if (slotReleased) return;
-      slotReleased = true;
-      release();
-    };
+    const stream = await withSftp(async (sftp) => {
+      const opts =
+        range != null ? { start: range.start, end: range.end } : undefined;
+      return sftp.createReadStream(remotePath, opts) as Readable;
+    });
     stream.once("close", releaseOnce);
     stream.once("end", releaseOnce);
     stream.once("error", releaseOnce);
     return stream;
   } catch (e) {
-    release();
+    releaseOnce();
     throw e;
   }
 }

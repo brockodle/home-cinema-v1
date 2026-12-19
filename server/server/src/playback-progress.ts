@@ -78,11 +78,20 @@ async function readStore(): Promise<StoreFile> {
   return readStoreUnlocked();
 }
 
-export async function listPlaybackProgress(): Promise<PlaybackProgressEntry[]> {
+export async function listPlaybackProgress(opts?: {
+  limit?: number;
+  offset?: number;
+}): Promise<PlaybackProgressEntry[]> {
   const { entries } = await readStore();
   const list = Object.values(entries);
   list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return list;
+  const offset = Math.max(0, Math.floor(opts?.offset ?? 0));
+  const limitRaw = opts?.limit;
+  if (limitRaw == null || !Number.isFinite(limitRaw)) {
+    return offset > 0 ? list.slice(offset) : list;
+  }
+  const limit = Math.max(0, Math.floor(limitRaw));
+  return list.slice(offset, offset + limit);
 }
 
 export async function getPlaybackProgress(

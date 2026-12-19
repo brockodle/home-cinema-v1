@@ -34,19 +34,23 @@
     "verify:metadata-refresh-e2e": "tsx scripts/verify-metadata-refresh-e2e.ts",
     "verify:tv-hero-backdrop": "tsx scripts/verify-tv-hero-backdrop.ts",
     "migrate:library-artifacts": "tsx scripts/migrate-library-artifacts.ts",
-    "migrate:poster-webp": "tsx scripts/migrate-poster-webp.ts"
+    "migrate:poster-webp": "tsx scripts/migrate-poster-webp.ts",
+    "test:auth": "node --import tsx --test src/auth/auth.test.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.8",
+    "bcryptjs": "^3.0.3",
     "better-sqlite3": "^12.11.1",
     "bonjour-service": "^1.3.0",
     "castv2-client": "^1.2.0",
     "dotenv": "^16.4.7",
     "fflate": "^0.8.2",
     "hono": "^4.6.16",
+    "jose": "^6.2.12",
     "ssh2": "^1.17.0"
   },
   "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.10.5",
     "@types/ssh2": "^1.15.5",

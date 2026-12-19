@@ -317,10 +317,16 @@ let hwAccelResolved: HwAccelMode | null = null;
 
 function pictureBoundsHwAccelMode(): HwAccelMode {
   const raw = (process.env.PICTURE_BOUNDS_HWACCEL ?? "auto").trim().toLowerCase();
-  if (raw === "off" || raw === "0") return "off";
+  if (raw === "off" || raw === "0") {
+    console.warn(
+      "[HomeCinema] PICTURE_BOUNDS_HWACCEL=off — emergency CPU decode; HW CUDA preferred"
+    );
+    return "off";
+  }
   if (raw === "cuda") return "cuda";
   if (hwAccelResolved != null) return hwAccelResolved;
   if (!isFfmpegAvailable()) {
+    console.error("[HomeCinema] ffmpeg missing — picture-bounds HW decode unavailable");
     hwAccelResolved = "off";
     return "off";
   }
@@ -332,6 +338,13 @@ function pictureBoundsHwAccelMode(): HwAccelMode {
     );
     const out = `${r.stdout ?? ""}\n${r.stderr ?? ""}`.toLowerCase();
     hwAccelResolved = out.includes("cuda") ? "cuda" : "off";
+    if (hwAccelResolved === "cuda") {
+      console.info("[HomeCinema] picture-bounds using CUDA hwaccel");
+    } else {
+      console.error(
+        "[HomeCinema] CUDA not listed in ffmpeg -hwaccels — picture-bounds falling back to CPU"
+      );
+    }
   } catch {
     hwAccelResolved = "off";
   }

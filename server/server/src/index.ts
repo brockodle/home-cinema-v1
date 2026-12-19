@@ -55,6 +55,7 @@ import {
 import { tmdbSearchMovie, tmdbSearchTv } from "./tmdb-client.js";
 import { tvdbProbeSeriesSearch } from "./tvdb-client.js";
 import { isFfmpegAvailable } from "./remux.js";
+import { isPgsOcrAvailable } from "./subtitle-pgs-ocr.js";
 import { setMediaProbeOriginFromPort } from "./media-probe-origin.js";
 import { subdlApiKeyConfigured } from "./subdl-client.js";
 import { deeplApiKeyConfigured } from "./deepl-client.js";
@@ -74,6 +75,12 @@ import {
 import { startTouchscreenNpNotify } from "./touchscreen-np-notify.js";
 import { listActivePlaybackSessions, hasActivePlayback, upsertPlaybackSession, endPlaybackSession, type PlaybackSessionContentType } from "./playback-sessions.js";
 import { getHomeCinemaNowPlayingFeed } from "./now-playing-feed.js";
+import {
+  corsOriginResolver,
+  createApiAuthGate,
+  maybeBootstrapAuthUser,
+  registerAuthRoutes,
+} from "./auth/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -96,6 +103,8 @@ if (sshLibraryConfigured()) {
 }
 const libraryStorage = createLibraryStoragePool();
 
+await maybeBootstrapAuthUser();
+
 console.log(
   `[Home Cinema] Startup: roots=${libraryRoots.length} catalogStore=${catalogStoreMode} catalogTrace=${isCatalogTraceVerbose() ? "verbose" : "off"} httpTrace=${isHttpRequestTraceEnabled() ? "verbose" : "off"} outboundFetchTrace=${isOutboundFetchTraceEnabled() ? "on" : "off"}`
 );
@@ -103,25 +112,31 @@ console.log(
 const app = new Hono({ strict: false });
 
 app.use("/*", httpTraceMiddleware());
-app.use("/*", cors({
-  origin: "*",
-  allowHeaders: [
-    "Range",
-    "Content-Type",
-    "Authorization",
-    "Accept",
-    "Origin",
-    "Cache-Control",
-  ],
-  exposeHeaders: [
-    "Content-Length",
-    "Content-Range",
-    "Accept-Ranges",
-  ],
-  allowMethods: ["GET", "HEAD", "PUT", "POST", "DELETE", "PATCH", "OPTIONS"],
-}));
+app.use(
+  "/*",
+  cors({
+    origin: (origin) => corsOriginResolver(origin) ?? undefined,
+    allowHeaders: [
+      "Range",
+      "Content-Type",
+      "Authorization",
+      "Accept",
+      "Origin",
+      "Cache-Control",
+    ],
+    exposeHeaders: [
+      "Content-Length",
+      "Content-Range",
+      "Accept-Ranges",
+    ],
+    allowMethods: ["GET", "HEAD", "PUT", "POST", "DELETE", "PATCH", "OPTIONS"],
+    credentials: true,
+  })
+);
+app.use("/*", createApiAuthGate());
 
 try {
+  registerAuthRoutes(app);
   registerLibraryRoutes(app, libraryStorage, libraryRoots);
   registerCastRoutes(app, libraryStorage, libraryRoots);
   registerGamesRoutes(app);
@@ -409,6 +424,9 @@ app.get("/api/health", (c) => {
       ),
       subdl: {
         apiKeySet: subdlApiKeyConfigured(),
+      },
+      subtitleOcr: {
+        pgsOcrAvailable: isPgsOcrAvailable(),
       },
       deeplConfigured: deeplApiKeyConfigured(),
       translate: metadataTranslateCapabilities(),

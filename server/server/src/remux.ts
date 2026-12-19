@@ -34,6 +34,12 @@ export type RemuxStreamOptions = {
   /** Seek in seconds before opening input (keyframe-accurate with stream copy). */
   startSec?: number;
   /**
+   * Cap output height (e.g. 720 for cellular). Forces H.264 re-encode with scale.
+   */
+  maxHeight?: number;
+  /** Audio bitrate kbps when re-encoding (default 192; lower with data-saver). */
+  audioBitrateK?: number;
+  /**
    * Use `-map 0:v:0 -map 0:a:0` so the first **video** and **audio** streams are used.
    * Required for Matroska where stream `0` can be a cover image / attachment, not H.264.
    */
@@ -237,8 +243,19 @@ function remuxToFmp4Stream(
     "+genpts+discardcorrupt",
   ];
 
-  if (start > 0) {
-    args.push("-ss", String(start));
+  // Seekable inputs: coarse `-ss` *before* `-i` for speed, then a short accurate
+  // `-ss` *after* `-i`. Input-only seek + `-c:v copy` lands audio on the exact
+  // timestamp while video waits for the next keyframe → audio leads ~1–2s.
+  // Pipes are not seekable — never put `-ss` before `pipe:0`.
+  const seekable = input.kind === "path" || input.kind === "http";
+  let fineSeekSec = 0;
+  if (start > 0 && seekable) {
+    if (start > 5) {
+      args.push("-ss", String(start - 3));
+      fineSeekSec = 3;
+    } else {
+      fineSeekSec = start;
+    }
   }
 
   if (input.kind === "storage") {
@@ -255,6 +272,11 @@ function remuxToFmp4Stream(
     args.push("-i", input.url);
   }
 
+  if (start > 0) {
+    // Accurate trim for A/V sync (required when video is stream-copied).
+    args.push("-ss", String(seekable ? fineSeekSec : start));
+  }
+
   if (mapByType) {
     args.push("-map", "0:v:0", "-map", "0:a:0");
   } else {
@@ -269,14 +291,33 @@ function remuxToFmp4Stream(
     args.push("-map_chapters", "-1");
   }
 
-  if (legacyVideoEncode) {
+  const maxHeight =
+    streamOpts?.maxHeight != null &&
+    Number.isFinite(streamOpts.maxHeight) &&
+    streamOpts.maxHeight >= 240
+      ? Math.round(streamOpts.maxHeight)
+      : 0;
+  const forceEncode = legacyVideoEncode || maxHeight > 0;
+  const audioBr =
+    streamOpts?.audioBitrateK != null &&
+    Number.isFinite(streamOpts.audioBitrateK) &&
+    streamOpts.audioBitrateK >= 64
+      ? Math.round(streamOpts.audioBitrateK)
+      : maxHeight > 0 && maxHeight <= 720
+        ? 128
+        : 192;
+
+  if (forceEncode) {
+    if (maxHeight > 0) {
+      args.push("-vf", `scale=-2:'min(${maxHeight},ih)'`);
+    }
     args.push(
       "-c:v",
       "libx264",
       "-preset",
       "veryfast",
       "-crf",
-      "21",
+      maxHeight > 0 && maxHeight <= 720 ? "23" : "21",
       "-pix_fmt",
       "yuv420p",
       "-profile:v",
@@ -296,7 +337,7 @@ function remuxToFmp4Stream(
     "-c:a",
     "aac",
     "-b:a",
-    "192k",
+    `${audioBr}k`,
     "-profile:a",
     "aac_low",
     "-max_muxing_queue_size",

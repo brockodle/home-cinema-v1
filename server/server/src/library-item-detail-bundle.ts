@@ -30,7 +30,48 @@ import {
   patchCatalogItemsByPath,
 } from "./library-catalog.js";
 import { libraryMetadataCacheKey } from "./library-catalog-path.js";
-import { probeChaptersForLibraryFile } from "./media-chapters-probe.js";
+import {
+  inferCreditStartSec,
+  probeChaptersForLibraryFile,
+  type MediaChapter,
+} from "./media-chapters-probe.js";
+
+function readChaptersFromMeta(
+  meta: Record<string, unknown>
+): MediaChapter[] | null {
+  const raw = meta["chapters"];
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const out: MediaChapter[] = [];
+  for (const row of raw) {
+    if (!row || typeof row !== "object") continue;
+    const o = row as Record<string, unknown>;
+    const start =
+      typeof o["startSec"] === "number"
+        ? o["startSec"]
+        : typeof o["startSec"] === "string"
+          ? Number(o["startSec"])
+          : NaN;
+    const end =
+      typeof o["endSec"] === "number"
+        ? o["endSec"]
+        : typeof o["endSec"] === "string"
+          ? Number(o["endSec"])
+          : NaN;
+    if (!Number.isFinite(start) || start < 0) continue;
+    if (!Number.isFinite(end) || end <= start) continue;
+    const title =
+      typeof o["title"] === "string" ? o["title"].trim() : "";
+    out.push({ startSec: start, endSec: end, title });
+  }
+  return out.length > 0 ? out.sort((a, b) => a.startSec - b.startSec) : null;
+}
+
+function inferCreditStartSecFromChapters(
+  chapters: MediaChapter[],
+  durationSec: number
+): number | null {
+  return inferCreditStartSec(chapters, durationSec);
+}
 
 function smbFileHttpUrl(c: Context, entry: LibraryRootEntry, rel: string): string {
   const u = new URL(c.req.url);
@@ -219,9 +260,17 @@ export async function buildLibraryItemDetailBundle(
     | { startSec: number; endSec: number; title: string }[]
     | undefined;
   if (isVideoFile(base) && isFfmpegAvailable()) {
-    const cachedCredit = readPositiveDurationSecField(meta["creditStartSec"]);
-    if (cachedCredit != null && !refreshMeta) {
-      creditStartSec = cachedCredit;
+    // Always surface chapters when known. Do not skip the chapter probe solely
+    // because creditStartSec is cached — that omitted chapters[] for Soft Stack.
+    const cachedChapters = readChaptersFromMeta(meta);
+    if (cachedChapters != null && cachedChapters.length > 0 && !refreshMeta) {
+      chapters = cachedChapters;
+      if (creditStartSec == null && durationSec != null && durationSec > 0) {
+        creditStartSec = inferCreditStartSecFromChapters(
+          cachedChapters,
+          durationSec
+        );
+      }
     } else {
       const probed = await probeChaptersForLibraryFile(
         entry.id,
@@ -230,7 +279,19 @@ export async function buildLibraryItemDetailBundle(
       );
       if (probed) {
         chapters = probed.chapters;
-        creditStartSec = probed.creditStartSec;
+        if (probed.creditStartSec != null) {
+          creditStartSec = probed.creditStartSec;
+        } else if (
+          creditStartSec == null &&
+          durationSec != null &&
+          durationSec > 0
+        ) {
+          creditStartSec = inferCreditStartSecFromChapters(
+            probed.chapters,
+            durationSec
+          );
+        }
+        meta["chapters"] = probed.chapters;
         if (creditStartSec != null) {
           meta["creditStartSec"] = creditStartSec;
         }

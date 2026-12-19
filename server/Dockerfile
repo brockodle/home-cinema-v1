@@ -48,7 +48,16 @@ COPY --from=ffmpeg /out/cuda /usr/local/cuda
 # Bundled CUDA "compat" libcuda shadows the host driver injected by nvidia-container-toolkit.
 RUN rm -rf /usr/local/cuda/compat
 ENV LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:/usr/local/lib:/usr/local/cuda/lib64:/usr/local/cuda/targets/x86_64-linux/lib
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgomp1 libexpat1 unar \
+# unar: SubDL zip; tesseract + pgsrip: PGS/bitmap → SRT OCR for direct-play overlay.
+# libgl1/libglib: OpenCV (pgsrip → cv2) on bookworm-slim.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates libgomp1 libexpat1 unar \
+      python3 python3-pip python3-venv \
+      tesseract-ocr tesseract-ocr-eng \
+      mkvtoolnix \
+      libgl1 libglib2.0-0 libsm6 libxext6 libxrender1 \
+    && python3 -m pip install --no-cache-dir --break-system-packages \
+         'pgsrip[rapidocr]' opencv-python-headless \
     && rm -rf /var/lib/apt/lists/* \
     && ldconfig || true
 # Plex SQLite resume (`PLEX_LOCAL_DOCKER=1`) runs `docker exec` against the host socket.

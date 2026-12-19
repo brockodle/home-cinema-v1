@@ -8,6 +8,7 @@ import {
   mergePlaybackProgressRow,
   putPlaybackProgress,
   getPlaybackProgress,
+  listPlaybackProgress,
 } from "./playback-progress.js";
 
 describe("putPlaybackProgress completed", () => {
@@ -106,6 +107,22 @@ describe("putPlaybackProgress completed", () => {
     assert.equal(a?.completed, true);
     assert.equal(b?.completed, true);
     assert.equal(c?.completed, true);
+  });
+
+  it("honors limit and offset on listPlaybackProgress", async () => {
+    for (let i = 0; i < 5; i++) {
+      await putPlaybackProgress({
+        root: 0,
+        path: `Movies/Lim${i}.mkv`,
+        positionSec: 10 + i,
+        durationSec: 100,
+      });
+    }
+    const limited = await listPlaybackProgress({ limit: 2 });
+    assert.equal(limited.length, 2);
+    const offset = await listPlaybackProgress({ limit: 2, offset: 2 });
+    assert.equal(offset.length, 2);
+    assert.notEqual(limited[0]?.path, offset[0]?.path);
   });
 });
 
