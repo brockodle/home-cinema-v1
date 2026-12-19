@@ -17,6 +17,11 @@ fi
 if [[ ! -d node_modules/@playwright/test ]]; then
   echo "==> installing Playwright"
   npm install --no-save @playwright/test playwright
+fi
+
+if [[ "${CI:-}" == "true" ]]; then
+  npx playwright install --with-deps chromium
+else
   npx playwright install chromium
 fi
 
